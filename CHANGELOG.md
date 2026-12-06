@@ -6,6 +6,12 @@
 - **Birthday sync**: `syncBirthdays()`, `insertBirthdayEvent()`, and the `BIRTHDAY_SHEET_ID`/`BIRTHDAY_TAB_NAME` constants were removed, and `sync()` no longer reads the Chapter Project Roster sheet. Birthdays are now handled by [Trotter Bot](https://github.com/EWB-Greater-Austin/trotter-bot), which posts birthday messages in Slack, so they no longer belong on the chapter calendar.
 - **`spreadsheets` OAuth scope**: dropped from `appsscript.json`, since nothing reads Google Sheets anymore.
 
+### Fixed
+- **A manual or scheduled sync could overwrite undeployed GitHub changes.** PR #8 was merged while the workflow was disabled, so it never reached Apps Script. The next manual run then pulled the old Apps Script code over `main` (the bogus `v2.0.1`), reverting the merge. This release restores the birthday removal. The workflow now checks whether `main`'s latest commit is tagged (every deployed commit is). If it isn't, the workflow deploys that commit to Apps Script and skips the pull.
+
+### Changed
+- **The scheduled workflow keeps itself enabled.** GitHub disables scheduled workflows in public repos after 60 days without repository activity, and that stopped the daily sync from Oct 21 to Dec 6, 2026. Each scheduled or manual run now re-enables the workflow through the GitHub API, using the new `actions: write` permission.
+
 ### Added
 - **`removeBirthdayEvents()` one-time cleanup**: deletes every birthday event the script ever created, past and future. It matches on `sourceRef` values starting with `birthday:`, which covers both the original per-person IDs and the per-year IDs from v1.1.3 onward. Synced member events and manually created events are left alone. Run it once from the Apps Script editor after deploying; it's safe to re-run.
 
