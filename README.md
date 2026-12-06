@@ -9,6 +9,7 @@ Google Apps Script that syncs events from every member of a Google Group into a 
 - For each group member, the script does a **full fetch** (30 days back / 60 days forward, `showDeleted: true`) of their primary calendar via the Calendar v3 API on every run, and upserts events into the unified calendar. There is no incremental/sync-token mode.
 - Only events where the member is the **organizer** are synced. This is how shared internal meetings avoid duplicates: the creator syncs it once; invitees' runs skip it.
 - Each synced event is written with a **deterministic ID** (`SHA-1(memberEmail + ':' + sourceEventId)` as hex), so re-running a sync can never produce duplicates.
+- **Birthdays are no longer synced here** (removed in v2.1.0). They are now handled by [Trotter Bot](https://github.com/EWB-Greater-Austin/trotter-bot), which posts birthday messages in Slack.
 
 ## Event payload
 
@@ -24,9 +25,9 @@ Google Apps Script that syncs events from every member of a Google Group into a 
 | Function | Purpose |
 | --- | --- |
 | `sync()` | Entry point; called by the daily trigger |
-| `syncBirthdays()` | Called by `sync()` inside its own try/catch; syncs birthday events from the roster sheet. No longer forces a yellow `colorId` — it wasn't visible on the Google Calendar HTML embed used on the website anyway, so it just took the calendar's default color instead |
 | `setupTrigger()` | Run once manually to install the daily trigger (replaces any existing sync trigger) |
-| `reset()` | Wipes **all** synced events from the unified calendar, including birthday history. Run before `sync()` when logic changes. There is no future-only reset option (removed intentionally). |
+| `reset()` | Wipes **all** synced events from the unified calendar. Run before `sync()` when logic changes. There is no future-only reset option (removed intentionally). |
+| `removeBirthdayEvents()` | One-time cleanup after the v2.1.0 upgrade: deletes every birthday event this script created (`sourceRef` starting with `birthday:`). Leaves synced meetings and manually created events alone. Safe to re-run. |
 
 ## Known tradeoffs
 
@@ -111,6 +112,5 @@ All configuration lives at the top of `sync.gs`:
 
 - `UNIFIED_CAL_ID` — the destination calendar
 - `GROUP_EMAIL` — the Google Group whose members get synced
-- `BIRTHDAY_SHEET_ID` / `BIRTHDAY_TAB_NAME` — the roster sheet and tab `syncBirthdays()` reads from
 
-Note: the `sourceRef`/`parentRef` private extended-property keys used to be top-level `SOURCE_KEY`/`PARENT_KEY` constants; they're now inline string literals used consistently across `buildPayload()`, `insertBirthdayEvent()`, and `reset()`.
+Note: the `sourceRef`/`parentRef` private extended-property keys used to be top-level `SOURCE_KEY`/`PARENT_KEY` constants; they're now inline string literals used consistently across `buildPayload()`, `reset()`, and `removeBirthdayEvents()`.
