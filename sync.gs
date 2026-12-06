@@ -4,6 +4,9 @@
 // Sync Events
 var UNIFIED_CAL_ID     = 'c_0537251faa40b34a31272711a6f62423885368638d451a8b0f5e1fcff75ee37c@group.calendar.google.com';
 var GROUP_EMAIL        = 'internal@ewbgreateraustin.org';
+// Sync Birthdays
+var BIRTHDAY_SHEET_ID  = '1UAdrItjXXKI5Iv-8pH3Zx1A63_lQvpFdew166J5WlKw';
+var BIRTHDAY_TAB_NAME  = 'Master List';
 
 
 // ** MAIN SCRIPT LOGIC ** //
@@ -19,6 +22,12 @@ function sync() {
       console.error('Failed syncing events for ' + member.email + ': ' + e);
     }
   });
+   try {
+      syncBirthdays();
+   } catch (e) {
+      console.error('Failed syncing birthdays: ' + e)
+   }
+  
 }
 
 function syncMember(member) {
@@ -63,6 +72,51 @@ function syncMember(member) {
 
   } while (pageToken);
 }
+
+function syncBirthdays() {
+  var sheet = SpreadsheetApp.openById(BIRTHDAY_SHEET_ID).getSheetByName(BIRTHDAY_TAB_NAME);
+  if (!sheet) {
+    console.error('syncBirthdays: tab "' + BIRTHDAY_TAB_NAME + '" not found in spreadsheet');
+    return;
+  }
+  var data    = sheet.getDataRange().getValues();
+  var headers = data[0];
+  var nameCol = headers.indexOf('Concatenated Name');
+  var bdayCol = headers.indexOf('Birthday');
+
+  if (nameCol === -1 || bdayCol === -1) {
+    console.error('syncBirthdays: required columns not found');
+    return;
+  }
+
+  var count = 0;
+
+  for (var i = 1; i < data.length; i++) {
+    var name    = String(data[i][nameCol]).trim();
+    var bdayVal = data[i][bdayCol];
+    if (!name || bdayVal === '' || bdayVal == null) continue;
+
+    // Sheets returns a Date object for date-formatted cells, a string otherwise.
+    var month, day;
+    if (bdayVal instanceof Date) {
+      month = bdayVal.getMonth() + 1;
+      day   = bdayVal.getDate();
+    } else {
+      var parts = String(bdayVal).trim().split('-');
+      if (parts.length < 2) continue;
+      month = parseInt(parts[0], 10);
+      day   = parseInt(parts[1], 10);
+    }
+    if (isNaN(month) || isNaN(day)) continue;
+
+    count++;
+    console.log(`Birthday found for ${name} as ${month}-${day}`)
+    insertBirthdayEvent(name, month, day);
+  }
+
+  console.log('syncBirthdays: processed ' + count + ' birthdays');
+}
+
 
 // ** UTILITY FUNCTIONS (EVENTS) ** //
 
@@ -152,6 +206,40 @@ function buildPayload(src, userEmail, ref) {
 }
 
 
+// ** UTILITY FUNCTIONS (BIRTHDAYS) ** //
+
+
+// Each year's occurrence gets a unique year-specific ID so past birthdays are retained
+// permanently on the calendar as a historical record.
+function insertBirthdayEvent(name, month, day) {
+  var today = new Date();
+  var bday  = new Date(today.getFullYear(), month - 1, day);
+  if (bday < today) bday.setFullYear(today.getFullYear() + 1);
+
+  var ref   = 'birthday:' + name + ':' + bday.getFullYear();
+  var id    = makeEventId(ref);
+
+  var tz        = Session.getScriptTimeZone();
+  var startDate = Utilities.formatDate(bday, tz, 'yyyy-MM-dd');
+  var endDay    = new Date(bday); endDay.setDate(endDay.getDate() + 1);
+  var endDate   = Utilities.formatDate(endDay, tz, 'yyyy-MM-dd');
+
+  var payload = {
+    id:      id,
+    summary: '🎂 ' + name + "'s birthday!",
+    start:   { date: startDate },
+    end:     { date: endDate },
+    extendedProperties: { private: { sourceRef: ref } }
+  };
+
+  if (unifiedEventExists(id)) {
+    Calendar.Events.update(payload, UNIFIED_CAL_ID, id);
+  } else {
+    Calendar.Events.insert(payload, UNIFIED_CAL_ID);
+  }
+}
+
+
 // ** DEBUG FUNCTIONS ** //
 
 
@@ -166,7 +254,7 @@ function setupTrigger() {
   console.log('Daily trigger installed (runs ~3am).');
 }
 
-// Wipes all synced events from the unified calendar.
+// Wipes all synced events from the unified calendar and clears sync tokens.
 // Run this, then run sync() for a clean full re-sync.
 function reset() {
   var pageToken;
@@ -194,45 +282,4 @@ function reset() {
   });
 
   console.log('Reset complete. Deleted ' + toDelete.length + ' events. Run sync next.');
-}
-
-// One-time cleanup: birthday sync moved to Trotter Bot (Slack) in v2.1.0.
-// Deletes every birthday event this script ever created (sourceRef starting with
-// 'birthday:', covering both the old per-person and the newer per-year IDs).
-// Synced member events and manually created events are never touched.
-// Run once from the Apps Script editor; safe to re-run (it just finds nothing).
-function removeBirthdayEvents() {
-  var pageToken;
-  var toDelete = [];
-  do {
-    var resp = Calendar.Events.list(UNIFIED_CAL_ID, {
-      pageToken:   pageToken,
-      maxResults:  2500,
-      showDeleted: false
-    });
-    (resp.items || []).forEach(function(e) {
-      var priv = e.extendedProperties && e.extendedProperties.private;
-      var ref  = priv && priv['sourceRef'];
-      if (ref && ref.indexOf('birthday:') === 0) {
-        toDelete.push({ id: e.id, label: (e.start && e.start.date) + ' ' + e.summary });
-      }
-    });
-    pageToken = resp.nextPageToken;
-  } while (pageToken);
-
-  var failed = 0;
-  toDelete.forEach(function(e) {
-    try {
-      Calendar.Events.remove(UNIFIED_CAL_ID, e.id);
-      console.log('Deleted ' + e.label);
-    } catch (err) {
-      if (!isNotFound(err)) {
-        failed++;
-        console.error('Failed to delete ' + e.label + ': ' + err);
-      }
-    }
-  });
-
-  console.log('removeBirthdayEvents: deleted ' + (toDelete.length - failed) + ' of ' +
-              toDelete.length + ' birthday events' + (failed ? ' (' + failed + ' failed; re-run to retry)' : '') + '.');
 }
