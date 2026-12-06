@@ -81,6 +81,7 @@ A GitHub Actions workflow (`.github/workflows/sync.yml`) keeps this repo and the
 | --- | --- | --- |
 | Merge / push to `main` | GitHub → Apps Script | `clasp push`, auto-bump patch tag (e.g. `v1.0.1`), new Apps Script version |
 | Daily schedule (9am UTC) or manual run | Apps Script → GitHub | `clasp pull`; if changed, commit to `main`, bump patch tag, new Apps Script version |
+| Daily schedule or manual run, when `main`'s latest commit has **no tag** | GitHub → Apps Script | Safeguard: that commit was never deployed (for example, it was merged while the workflow was disabled). Deploy it, tag it, and skip the pull so stale Apps Script code can't overwrite it |
 | Manually pushed `v*` tag (e.g. `v2.0.0`) | GitHub → Apps Script | `clasp push`, Apps Script version using your tag — use this for major/minor bumps |
 
 ### Versioning rules
@@ -88,6 +89,14 @@ A GitHub Actions workflow (`.github/workflows/sync.yml`) keeps this repo and the
 - **Patch bumps are automatic** — every merge to `main` and every Apps Script editor change increments the patch number (`v1.0.x`).
 - **Major/minor bumps are manual** — push a tag yourself (`git tag -a v2.0.0 -m "..." && git push origin v2.0.0`) when a change warrants it. The workflow will sync it to Apps Script and create the matching version.
 - Git tags and Apps Script versions are always kept in sync — each git tag corresponds to an Apps Script version with the same name.
+
+### Keeping the schedule alive
+
+GitHub automatically disables scheduled workflows in public repos after **60 days without repository activity**. This happened between Oct 21 and Dec 6, 2026. To prevent it, every scheduled or manual run re-enables the workflow through the GitHub API (the "Keep scheduled workflow enabled" step).
+
+If the schedule is ever disabled anyway, a banner appears on the **Actions** tab:
+1. Click **Enable workflow**.
+2. Then **Run workflow**. Thanks to the safeguard above, a merge made while it was disabled gets deployed rather than overwritten.
 
 ### Triggering a manual sync
 

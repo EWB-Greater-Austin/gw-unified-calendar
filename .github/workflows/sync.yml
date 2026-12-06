@@ -13,6 +13,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: write # lets the keep-alive step re-enable this workflow
 
     steps:
       - uses: actions/checkout@v4
@@ -101,9 +102,54 @@ jobs:
             fi
           done
 
+      # ── Keep-alive: GitHub disables scheduled workflows in public repos after
+      #    60 days without repository activity. Re-enabling via the API on every
+      #    scheduled/manual run keeps the daily schedule from being switched off.
+      - name: Keep scheduled workflow enabled
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/sync.yml/enable" \
+            && echo "Workflow re-enabled (keep-alive)." \
+            || echo "::warning::Keep-alive failed; the schedule may be disabled after 60 days of inactivity."
+
+      # ── Safeguard: never pull over undeployed GitHub changes ──────────────
+      #    Every commit deployed to Apps Script gets a tag. If HEAD has no tag,
+      #    GitHub has changes that never reached Apps Script (e.g. merged while
+      #    this workflow was disabled). Deploy them instead of pulling the stale
+      #    Apps Script code over them.
+      - name: Deploy undeployed GitHub changes instead of pulling
+        id: undeployed
+        # main only: a manual run started from another branch must never deploy it.
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+        run: |
+          if [ -n "$(git tag --points-at HEAD)" ]; then
+            echo "HEAD is already deployed ($(git tag --points-at HEAD | tr '\n' ' ')); pulling as usual."
+            echo "deployed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          echo "::warning::HEAD $(git rev-parse --short HEAD) was never deployed to Apps Script. Deploying it instead of pulling."
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+
+          latest=$(git describe --tags --abbrev=0 2>/dev/null || echo "v0.0.0")
+          IFS='.' read -r major minor patch <<< "${latest#v}"
+          new_tag="v${major}.${minor}.$((patch + 1))"
+
+          git tag -a "$new_tag" -m "Auto-tag: deployed undeployed GitHub changes"
+          git push origin "$new_tag"
+
+          clasp push --force
+          clasp version "$new_tag"
+
+          echo "deployed=true" >> "$GITHUB_OUTPUT"
+          echo "Deployed and tagged as $new_tag"
+
       # ── Apps Script → GitHub (scheduled or manual) ────────────────────────
       - name: Pull from Apps Script and commit if changed
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && steps.undeployed.outputs.deployed != 'true'
         run: |
           clasp pull
           # clasp v3 writes sync.js; rename to sync.gs to match what we push
