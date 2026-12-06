@@ -1,5 +1,16 @@
 # Changelog
 
+## [v2.1.0] — 2026-12-06
+
+### Removed
+- **Birthday sync**: `syncBirthdays()`, `insertBirthdayEvent()`, and the `BIRTHDAY_SHEET_ID`/`BIRTHDAY_TAB_NAME` constants were removed, and `sync()` no longer reads the Chapter Project Roster sheet. Birthdays are now handled by [Trotter Bot](https://github.com/EWB-Greater-Austin/trotter-bot), which posts birthday messages in Slack, so they no longer belong on the chapter calendar.
+- **`spreadsheets` OAuth scope**: dropped from `appsscript.json`, since nothing reads Google Sheets anymore.
+
+### Added
+- **`removeBirthdayEvents()` one-time cleanup**: deletes every birthday event the script ever created, past and future. It matches on `sourceRef` values starting with `birthday:`, which covers both the original per-person IDs and the per-year IDs from v1.1.3 onward. Synced member events and manually created events are left alone. Run it once from the Apps Script editor after deploying; it's safe to re-run.
+
+---
+
 ## [v2.0.0] — 2026-08-21
 
 ### Changed
